@@ -1,21 +1,15 @@
 const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
+const bcrypt = require("bcryptjs");
 require("dotenv").config();
 
 const User = require("./models/User");
-
-const bcrypt = require("bcryptjs");
 
 const app = express();
 
 app.use(cors());
 app.use(express.json());
-
-app.use((req, res, next) => {
-  console.log(req.method, req.url);
-  next();
-});
 
 mongoose
   .connect(process.env.MONGO_URI)
@@ -26,6 +20,7 @@ app.get("/", (req, res) => {
   res.send("Aurora Backend API Running");
 });
 
+// Register user
 app.post("/api/auth/register", async (req, res) => {
   try {
     const { name, email, password } = req.body;
@@ -37,7 +32,9 @@ app.post("/api/auth/register", async (req, res) => {
       });
     }
 
-    const existingUser = await User.findOne({ email });
+    const cleanEmail = email.toLowerCase().trim();
+
+    const existingUser = await User.findOne({ email: cleanEmail });
 
     if (existingUser) {
       return res.status(400).json({
@@ -49,8 +46,8 @@ app.post("/api/auth/register", async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, 10);
 
     const user = await User.create({
-      name,
-      email,
+      name: name.trim(),
+      email: cleanEmail,
       password: hashedPassword,
       age: "",
       weight: "",
@@ -80,6 +77,8 @@ app.post("/api/auth/register", async (req, res) => {
       user,
     });
   } catch (error) {
+    console.log("REGISTER ERROR:", error);
+
     res.status(500).json({
       success: false,
       message: "Register failed",
@@ -88,6 +87,7 @@ app.post("/api/auth/register", async (req, res) => {
   }
 });
 
+// Login user
 app.post("/api/auth/login", async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -99,7 +99,9 @@ app.post("/api/auth/login", async (req, res) => {
       });
     }
 
-    const user = await User.findOne({ email });
+    const cleanEmail = email.toLowerCase().trim();
+
+    const user = await User.findOne({ email: cleanEmail });
 
     if (!user) {
       return res.status(404).json({
@@ -108,10 +110,14 @@ app.post("/api/auth/login", async (req, res) => {
       });
     }
 
-    const isMatch = await bcrypt.compare(
-      password,
-      user.password
-    );
+    if (!user.password) {
+      return res.status(400).json({
+        success: false,
+        message: "This user does not have a password. Please register again.",
+      });
+    }
+
+    const isMatch = await bcrypt.compare(password, user.password);
 
     if (!isMatch) {
       return res.status(401).json({
@@ -126,6 +132,8 @@ app.post("/api/auth/login", async (req, res) => {
       user,
     });
   } catch (error) {
+    console.log("LOGIN ERROR:", error);
+
     res.status(500).json({
       success: false,
       message: "Login failed",
@@ -137,10 +145,9 @@ app.post("/api/auth/login", async (req, res) => {
 // Save or update user health data
 app.post("/api/user/save", async (req, res) => {
   try {
-    console.log("SAVE API HIT:", req.body);
-
     const {
       name,
+      email,
       age,
       weight,
       height,
@@ -160,31 +167,37 @@ app.post("/api/user/save", async (req, res) => {
       });
     }
 
-    const user = await User.findOneAndUpdate(
-      { name: name.trim() },
-      {
-        name: name.trim(),
-        age: age || "",
-        weight: weight || "",
-        height: height || "",
-        gender: gender || "",
-        goal: goal || "",
-        water: water || 0,
-        sleep: sleep || "0h",
-        mood: mood || "",
-        habits: habits || [],
-        nutrition: nutrition || {
-          calories: 1200,
-          protein: 82,
-          carbs: 180,
-          fats: 52,
-        },
+    const query = email
+      ? { email: email.toLowerCase().trim() }
+      : { name: name.trim() };
+
+    const updateData = {
+      name: name.trim(),
+      age: age || "",
+      weight: weight || "",
+      height: height || "",
+      gender: gender || "",
+      goal: goal || "",
+      water: water || 0,
+      sleep: sleep || "0h",
+      mood: mood || "",
+      habits: habits || [],
+      nutrition: nutrition || {
+        calories: 1200,
+        protein: 82,
+        carbs: 180,
+        fats: 52,
       },
-      {
-        new: true,
-        upsert: true,
-      }
-    );
+    };
+
+    if (email) {
+      updateData.email = email.toLowerCase().trim();
+    }
+
+    const user = await User.findOneAndUpdate(query, updateData, {
+      returnDocument: "after",
+      upsert: true,
+    });
 
     res.json({
       success: true,
@@ -202,7 +215,7 @@ app.post("/api/user/save", async (req, res) => {
   }
 });
 
-// Get user health data
+// Get user health data by name
 app.get("/api/user/:name", async (req, res) => {
   try {
     const user = await User.findOne({
@@ -221,6 +234,8 @@ app.get("/api/user/:name", async (req, res) => {
       user,
     });
   } catch (error) {
+    console.log("FETCH ERROR:", error);
+
     res.status(500).json({
       success: false,
       message: "Fetch failed",
